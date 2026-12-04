@@ -64,7 +64,7 @@ def translate_sample(out: Path, offline: bool) -> str:
 
     doc = pymupdf.open(out)
     text = "\n".join(p.get_text() for p in doc)
-    for needle in ("Beschreibung", "Patentansprüche", "Zusammenfassung", "[0001]"):
+    for needle in ("Beschreibung", "Patentansprüche", "Zusammenfassung"):
         if needle not in text:
             raise RuntimeError(f"output PDF is missing {needle!r}")
     if doc.page_count < 4:

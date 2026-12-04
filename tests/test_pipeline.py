@@ -48,8 +48,9 @@ def test_end_to_end(sample, tmp_path):
     out = tmp_path / "out.pdf"
     res = translate_pdf(sample, out, Fake(), review_json=tmp_path / "r.json")
     text = "\n".join(p.get_text() for p in fitz.open(out))
-    for needle in ("Beschreibung", "Patentansprüche", "Zusammenfassung", "[0001]", "Kurze Beschreibung der Zeichnungen"):
+    for needle in ("Beschreibung", "Patentansprüche", "Zusammenfassung", "Kurze Beschreibung der Zeichnungen"):
         assert needle in text
+    assert "[0001]" not in text  # outputs carry no paragraph numbers
     assert res.stats["claims"] == 3 and res.stats["drawing_pages"] == 1
     assert fitz.open(out).page_count >= 4  # description, claims, abstract, drawing sheet
     assert (tmp_path / "r.json").exists()
@@ -177,6 +178,69 @@ def test_marian_never_sends_wordless_pieces_to_model():
 
     be = MarianBackend.__new__(MarianBackend)  # no model load
     be._n_tokens = lambda t: len(t.split())
-    be._translate_pieces = lambda pieces: [f"DE<{p}>" for p in pieces]
+    be._translate_pieces = lambda pieces, **gen: [f"DE<{p}>" for p in pieces]
     out = be.translate(["2. The device.\ncharacterised in that\n(3);"], kind="claim")[0].split("\n")
     assert out[0].startswith("2. DE<") and out[1] == "dadurch gekennzeichnet, dass" and out[2] == "(3);"
+
+
+def test_degenerate_or_invented_output_is_replaced_and_flagged():
+    from patent_de.backends.marian import MarianBackend, suspicious
+
+    assert suspicious("7. The nozzle of claim 1.", "7. " + ". " * 40)
+    assert suspicious("2.", "Der Präsident. — Das Wort hat die Fraktion der Europäischen Demokraten.")
+    assert suspicious("the pad carrier", "der Träger der Träger der Träger der Träger der Träger")
+    assert not suspicious("The nozzle of claim 1, wherein the pipe is round.", "Düse nach Anspruch 1, wobei das Rohr rund ist.")
+
+    be = MarianBackend.__new__(MarianBackend)
+    be._n_tokens = lambda t: len(t.split())
+    be._translate_pieces = lambda pieces, **gen: ["." * 50 if "nozzle" in p else f"DE<{p}>" for p in pieces]
+    out = be.translate(["The nozzle is round. The pipe is long."], kind="description")
+    assert out == ["The nozzle is round. DE<The pipe is long.>"]  # bad piece kept in English
+    assert "left in English" in be.last_flags[0]
+
+
+def test_published_layout_two_columns(tmp_path):
+    """Front page, two columns, running header, column/page numbers, gutter line numbers."""
+    import re
+
+    import make_published_sample
+
+    src = tmp_path / "published.pdf"
+    make_published_sample.main(str(src))
+    ex = extract(src)
+    assert ex.title == "BRAKE ASSEMBLY WITH SELF-ADJUSTING PAD CARRIER"
+    assert ex.abstract and ex.abstract[0].startswith("A brake assembly") and ex.abstract[0].endswith("pad wear.")
+    assert any("front page" in n for n in ex.notes)
+    assert not [b for b in ex.blocks if re.fullmatch(r"\d+", b) or "EP 0 000" in b]  # no furniture left
+
+    pat = parse(ex.blocks)
+    paras = [b.text for b in pat.description if b.kind == "para"]
+    assert [b.text for b in pat.description if b.kind == "heading"] == ["TECHNICAL FIELD", "BACKGROUND"]
+    assert len(paras) == 59 and len(pat.claims) == 3
+    # reading order: left column, then right column, page after page; no gutter numbers inside
+    assert [int(re.search(r"housing (\d+)", t).group(1)) for t in paras[1:]] == list(range(2, 60))
+    assert all(t.endswith("by dirt.") for t in paras[1:])
+    assert pat.claims[0].split("\n") == ["A brake assembly for a bicycle, comprising:", "a caliper housing; and",
+                                         "a pad carrier slidably mounted in the caliper housing and supporting a brake pad."]
+
+
+def test_patent_wording_rewrites():
+    from patent_de.backends.marian import _PREAMBLE, post_piece, pre_edit
+    from patent_de.pipeline import _check_terms, _postedit, _preedit, _case_map
+
+    assert pre_edit("The device of claim 1, wherein the pipe is disposed in the housing.", "claim") == \
+        "The device according to claim 1, wherein the pipe is arranged in the housing."
+    assert pre_edit("a pipe comprising a groove", "claim") == "a pipe having a groove"
+    assert pre_edit("the method comprising receiving data", "claim") == "the method including receiving data"
+    assert "according to claim 987" in pre_edit("The device of any one of the preceding claims, wherein", "claim")
+    assert post_piece("Vorrichtung nach Anspruch 987, wobei") == "Vorrichtung nach einem der vorhergehenden Ansprüche, wobei"
+    assert _PREAMBLE.match("A nozzle (1) for injecting gas, the nozzle (1) comprising:").group("head") == "A nozzle (1) for injecting gas"
+    assert _PREAMBLE.match("each detector element within the array including:").group("head") == "each detector element within the array"
+
+    assert _postedit("Das Gerät nach Anspruch 1, in dem das Rohr rund ist.", "claim") == "Gerät nach Anspruch 1, wobei das Rohr rund ist."
+    assert _postedit("Ein Verfahren zur Übertragung", "claim") == "Verfahren zur Übertragung"
+    assert _postedit("wie in Abbildung 3 und Figur 4 gezeigt") == "wie in Fig. 3 und Fig. 4 gezeigt"
+    assert _check_terms("a device comprising a lid", "ein Gerät bestehend aus einem Deckel")
+    assert not _check_terms("a device consisting of a lid", "ein Gerät bestehend aus einem Deckel")
+    cases = _case_map(["The SRS is sent by the network device."])
+    assert _preedit("METHOD FOR TRANSMITTING SRS", "title", cases) == "Method for transmitting SRS"

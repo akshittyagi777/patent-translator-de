@@ -52,20 +52,48 @@ def _squash(text: str) -> str:
     return "\n".join(re.sub(r"[^\S\n]+", " ", ln).strip() for ln in text.split("\n")).strip()
 
 
-def _preedit(text: str, kind: str) -> str:
+def _case_map(texts: list[str]) -> dict[str, str]:
+    """How each word is normally written in the running text (keeps acronyms such as SRS)."""
+    seen: dict[str, Counter] = {}
+    for t in texts:
+        if t.isupper():
+            continue
+        for w in re.findall(r"[A-Za-z][A-Za-z0-9\-]*", t):
+            seen.setdefault(w.lower(), Counter())[w] += 1
+    return {k: c.most_common(1)[0][0] for k, c in seen.items()}
+
+
+def _preedit(text: str, kind: str, cases: dict[str, str] | None = None) -> str:
     """NMT models leave ALL-CAPS titles untranslated; give them sentence case."""
     if kind in ("title", "heading") and text.isupper():
-        return text.capitalize()
+        cases = cases or {}
+        text = re.sub(r"[A-Za-z][A-Za-z0-9\-]*", lambda m: cases.get(m.group().lower(), m.group().lower()), text)
+        return text[:1].upper() + text[1:]
     return text
+
+
+_FIG = re.compile(r"\b(?:Abbildungen|Abbildung|Abb\.|Figuren|Figur|FIGS?\.?|Fig\.)\s*(?=\d)")
 
 
 def _postedit(text: str, kind: str = "description") -> str:
     """Deterministic German patent conventions that models get wrong inconsistently."""
-    text = re.sub(r"\bFIGS?\.\s*(?=\d)", "Fig. ", text)
+    text = _FIG.sub("Fig. ", text)
     text = re.sub(r"\bVerkörperung(en)?\b", lambda m: "Ausführungsform" + (m.group(1) or ""), text)
-    if kind == "claim":  # dependent claims carry no article: "Vorrichtung nach Anspruch 1, ..."
-        text = re.sub(r"^(?:Der|Die|Das)\s+(?=\S+(?:\s+\(\d+\))?\s+(?:nach|gemäß)\s+(?:einem\s+der\s+)?Anspr)", "", text)
+    if kind == "claim":
+        # claims carry no leading article: "Vorrichtung nach Anspruch 1, ...", "Verfahren zum ..."
+        text = re.sub(r"^(?:Ein|Eine|Einen|Der|Die|Das)\s+(?=[A-ZÄÖÜ])", "", text)
+        # "... nach Anspruch 1, in dem ..." -> "..., wobei ..."
+        text = re.sub(r"(Anspr(?:uch|üche|üchen)\s?[\d\s,\-–]*(?:(?:und|oder|bis)\s+\d+)?),\s+(?:in|bei)\s+(?:dem|der|denen)\b",
+                      r"\1, wobei", text)
+        text = re.sub(r"(?m)^(?:in|bei)\s+(?:dem|der|denen)\b", "wobei", text)
     return _squash(text)
+
+
+def _check_terms(en: str, de: str) -> str:
+    """'comprising' is open-ended; 'bestehend aus' would make the claim closed."""
+    if re.search(r"compris", en, re.I) and not re.search(r"consist", en, re.I) and re.search(r"\bbesteh\w*\s+aus\b|\baus\b[^.;]{0,80}\bbesteh", de):
+        return "check: 'comprising' may have become 'bestehend aus' (closed wording)"
+    return ""
 
 
 def _numbers(text: str) -> Counter:
@@ -105,6 +133,8 @@ def translate_document(
     t0 = time.time()
     ex = load(path, force_ocr=force_ocr)
     patent = parse(ex.blocks)
+    patent.title = patent.title or ex.title  # published documents: taken from the front page
+    patent.abstract = patent.abstract or ex.abstract
     tr = Translation(
         warnings=list(patent.warnings),
         source_path=Path(path),
@@ -112,6 +142,7 @@ def translate_document(
         model=getattr(backend, "model_name", backend.name),
         numbered=patent.numbered,
     )
+    tr.warnings += ex.notes
     if ex.used_ocr:
         tr.warnings.append("Source had no text layer; OCR was used. Proofread numbers and formulae.")
     if getattr(ex, "skipped_tables", 0):
@@ -131,6 +162,7 @@ def translate_document(
     for a in patent.abstract:
         add("abstract", "abstract", a)
 
+    cases = _case_map([s.en for s in segs])
     todo = [s for s in segs if not s.fixed]
     done = 0
     if progress:
@@ -143,10 +175,12 @@ def translate_document(
         chunk = [todo[i]]
         while len(chunk) < CHUNK and i + len(chunk) < len(todo) and todo[i + len(chunk)].kind == kind:
             chunk.append(todo[i + len(chunk)])
-        out = backend.translate([_preedit(s.en, kind) for s in chunk], kind=_BACKEND_KIND[kind])
-        for s, de in zip(chunk, out):
-            s.warn = check_numbers(s.en, _postedit(de, _BACKEND_KIND[kind]))
-            s.de = _postedit(de, _BACKEND_KIND[kind])
+        out = backend.translate([_preedit(s.en, kind, cases) for s in chunk], kind=_BACKEND_KIND[kind])
+        flags = getattr(backend, "last_flags", {}) or {}
+        for k, (s, de) in enumerate(zip(chunk, out)):
+            de = _postedit(de, _BACKEND_KIND[kind])
+            s.warn = "; ".join(w for w in (flags.get(k, ""), check_numbers(s.en, de), _check_terms(s.en, de)) if w)
+            s.de = de
         i += len(chunk)
         done += len(chunk)
         if progress:
@@ -185,7 +219,7 @@ def to_german(tr: Translation, edits: dict[int, str] | None = None) -> GermanPat
         description=[("heading" if s.kind == "heading" else "para", de(s)) for s in by("description")],
         claims=[de(s) for s in by("claims")],
         abstract=[de(s) for s in by("abstract")],
-        number_paragraphs=tr.numbered,
+        number_paragraphs=False,
     )
 
 

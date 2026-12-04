@@ -32,7 +32,7 @@ class GermanPatent:
     claims: list[str]
     abstract: list[str]
     footer: str = ""
-    number_paragraphs: bool = True  # [0001] numbering; off when the source had none
+    number_paragraphs: bool = False  # [0001] numbering (off: outputs carry no paragraph numbers)
     warnings: list[str] = field(default_factory=list)
 
 

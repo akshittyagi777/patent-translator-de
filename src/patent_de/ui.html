@@ -197,7 +197,6 @@ function build(j) {
     if (seg.section !== section) { section = seg.section; const sr = el("div", "row section"); sr.append(el("div", "", SECTION[section])); grid.append(sr); }
     const row = el("div", "row " + seg.kind); row.id = "row-" + seg.id;
     let label = "";
-    if (seg.kind === "para" && j.numbered) label = "[" + String(n.para = (n.para || 0) + 1).padStart(4, "0") + "]";
     if (seg.kind === "claim") label = (n.claim = (n.claim || 0) + 1) + ".";
     const de = el("div", "de pending", "…");
     de.spellcheck = false; de.lang = "de"; de.dataset.id = seg.id; de.style.padding = "10px 14px";
