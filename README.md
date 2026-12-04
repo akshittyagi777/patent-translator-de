@@ -135,8 +135,13 @@ Next steps, in order of expected payoff:
 
 ## Known limits
 
-- Tested on a clean single-column PDF. Real US two-column grants with a
-  bibliographic front page and line numbers will need extraction work.
+- PDF paragraphs are rebuilt from line positions, assuming a single text column. Real
+  US two-column grants with a bibliographic front page and line numbers will need
+  extraction work.
+- Structure is detected, not assumed: a first line is treated as the title only if it
+  looks like one and patent sections follow; a document that opens with "1. ..." is
+  read as a claim set; `[0001]` paragraph numbers are written only if the source had them.
+- Line breaks inside a claim (preamble / features / characterising part) are kept.
 - Text inside drawings is not translated; drawing sheets are copied as-is into PDF
   output only (Word output has no drawings).
 - Word input: tables, images and text boxes are skipped (a warning says how many tables).

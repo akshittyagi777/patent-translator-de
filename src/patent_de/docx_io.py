@@ -41,7 +41,10 @@ def _par(doc, text: str, *, bold=False, size=11, align=WD_ALIGN_PARAGRAPH.JUSTIF
     fmt.line_spacing = 1.5
     if hanging:
         fmt.left_indent, fmt.first_line_indent = Mm(9), Mm(-9)
-    _run(p, text, bold=bold, size=size)
+    for i, part in enumerate(text.split("\n")):  # keep line structure inside a claim
+        if i:
+            p.add_run().add_break()
+        _run(p, part, bold=bold, size=size)
     return p
 
 
@@ -57,26 +60,37 @@ def render_docx(patent: GermanPatent, out_path: str | Path) -> None:
     def page_break():
         doc.add_paragraph().add_run().add_break(WD_BREAK.PAGE)
 
-    _par(doc, "Beschreibung", bold=True, size=13, align=center, after=14)
-    _par(doc, patent.title, bold=True, size=14, align=center, after=18)
+    started = False
+    if patent.description:
+        _par(doc, "Beschreibung", bold=True, size=13, align=center, after=14)
+        started = True
+    if patent.title:
+        _par(doc, patent.title, bold=True, size=14, align=center, after=18)
+        started = True
     n = 0
     for kind, text in patent.description:
         if kind == "heading":
             _par(doc, text, bold=True, align=left, before=10, after=6)
-        else:
+        elif patent.number_paragraphs:
             n += 1
             _par(doc, f"[{n:04d}]  {text}")
+        else:
+            _par(doc, text)
 
     if patent.claims:
-        page_break()
+        if started:
+            page_break()
+        started = True
         _par(doc, "Patentansprüche", bold=True, size=13, align=center, after=14)
         for i, text in enumerate(patent.claims, 1):
             _par(doc, f"{i}.\t{text}", hanging=True)
 
     if patent.abstract:
-        page_break()
+        if started:
+            page_break()
         _par(doc, "Zusammenfassung", bold=True, size=13, align=center, after=14)
-        _par(doc, patent.title, bold=True, size=14, align=center, after=18)
+        if patent.title:
+            _par(doc, patent.title, bold=True, size=14, align=center, after=18)
         for text in patent.abstract:
             _par(doc, text)
 

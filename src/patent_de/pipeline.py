@@ -37,6 +37,7 @@ class Translation:
     source_path: Path | None = None
     drawing_pages: list[int] = field(default_factory=list)
     model: str = ""
+    numbered: bool = False  # source paragraphs were numbered [0001]...
 
 
 @dataclass
@@ -44,6 +45,11 @@ class Result:
     out_path: Path
     warnings: list[str] = field(default_factory=list)
     stats: dict = field(default_factory=dict)
+
+
+def _squash(text: str) -> str:
+    """Collapse whitespace but keep line breaks (claim structure)."""
+    return "\n".join(re.sub(r"[^\S\n]+", " ", ln).strip() for ln in text.split("\n")).strip()
 
 
 def _preedit(text: str, kind: str) -> str:
@@ -58,8 +64,8 @@ def _postedit(text: str, kind: str = "description") -> str:
     text = re.sub(r"\bFIGS?\.\s*(?=\d)", "Fig. ", text)
     text = re.sub(r"\bVerkörperung(en)?\b", lambda m: "Ausführungsform" + (m.group(1) or ""), text)
     if kind == "claim":  # dependent claims carry no article: "Vorrichtung nach Anspruch 1, ..."
-        text = re.sub(r"^(?:Der|Die|Das)\s+(?=\S+\s+(?:nach|gemäß)\s+(?:einem\s+der\s+)?Anspr)", "", text)
-    return re.sub(r"\s+", " ", text).strip()
+        text = re.sub(r"^(?:Der|Die|Das)\s+(?=\S+(?:\s+\(\d+\))?\s+(?:nach|gemäß)\s+(?:einem\s+der\s+)?Anspr)", "", text)
+    return _squash(text)
 
 
 def _numbers(text: str) -> Counter:
@@ -104,6 +110,7 @@ def translate_document(
         source_path=Path(path),
         drawing_pages=ex.drawing_pages,
         model=getattr(backend, "model_name", backend.name),
+        numbered=patent.numbered,
     )
     if ex.used_ocr:
         tr.warnings.append("Source had no text layer; OCR was used. Proofread numbers and formulae.")
@@ -169,7 +176,7 @@ def to_german(tr: Translation, edits: dict[int, str] | None = None) -> GermanPat
     edits = edits or {}
 
     def de(s: Segment) -> str:
-        return re.sub(r"\s+", " ", edits.get(s.id, s.de)).strip()
+        return _squash(edits.get(s.id, s.de))
 
     by = lambda section: [s for s in tr.segments if s.section == section]  # noqa: E731
     title = by("title")
@@ -178,6 +185,7 @@ def to_german(tr: Translation, edits: dict[int, str] | None = None) -> GermanPat
         description=[("heading" if s.kind == "heading" else "para", de(s)) for s in by("description")],
         claims=[de(s) for s in by("claims")],
         abstract=[de(s) for s in by("abstract")],
+        number_paragraphs=tr.numbered,
     )
 
 

@@ -65,6 +65,7 @@ class Patent:
     claims: list[str] = field(default_factory=list)
     abstract: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+    numbered: bool = False  # source paragraphs carried [0001]-style numbers
 
 
 def _norm_heading(text: str) -> str:
@@ -81,36 +82,65 @@ def _is_heading(text: str) -> bool:
     return len(letters) >= 4 and all(c.isupper() for c in letters) and not t.endswith(".")
 
 
-def _split_claims(raw_blocks: list[str]) -> list[str]:
-    """Split claim text on sequential '1.', '2.', ... at line starts."""
+def _split_claims(blocks: list[str]) -> list[str]:
+    """Split claim paragraphs on sequential '1.', '2.', ...
+
+    Paragraph breaks inside a claim (preamble / features / characterising part)
+    are kept as newlines so the output can mirror the source layout.
+    """
     claims: list[list[str]] = []
     expected = 1
     numbered = 0
-    for line in "\n".join(raw_blocks).splitlines():
-        m = _CLAIM_NUM.match(line)
+    for para in blocks:
+        para = join_lines(para)
+        if not para:
+            continue
+        m = _CLAIM_NUM.match(para)
         if m and int(m.group(1)) == expected:
-            claims.append([line[m.end():]])
+            claims.append([para[m.end():]])
             expected += 1
             numbered += 1
         elif claims:
-            claims[-1].append(line)
-        elif line.strip():
-            claims.append([line])  # unnumbered preamble; treat as claim 1
+            claims[-1].append(para)
+        else:
+            claims.append([para])  # unnumbered preamble; treat as claim 1
             expected = 2
     if not numbered:
         # Word auto-numbering is not part of the text: treat each paragraph as one claim.
-        return [c for c in (join_lines(b) for b in raw_blocks) if c]
-    return [c for c in (join_lines("\n".join(c)) for c in claims) if c]
+        return [c for c in (join_lines(b) for b in blocks) if c]
+    return ["\n".join(c) for c in claims if any(c)]
+
+
+_DEPENDENT = re.compile(r"^\s*\d{1,3}[.)]\s+.*\bclaims?\s+\d", re.I)
+
+
+def _starts_unheaded_claims(blocks: list[str], i: int, section: str) -> bool:
+    """A '1. ...' paragraph that begins a claim set with no CLAIMS heading above it."""
+    m = _CLAIM_NUM.match(blocks[i])
+    if not m or int(m.group(1)) != 1:
+        return False
+    if section == "front":  # nothing recognised yet: a document that opens with claim 1
+        return True
+    return any(_DEPENDENT.match(b) for b in blocks[i + 1 : i + 60])
+
+
+def _looks_like_title(text: str) -> bool:
+    return (
+        0 < len(text) <= 200
+        and text[-1] not in ".;:,"
+        and not _CLAIM_NUM.match(text)
+        and not _PARA_NUM.match(text)
+    )
 
 
 def parse(blocks: list[str]) -> Patent:
     p = Patent()
+    blocks = [join_lines(b) for b in blocks]
     section = "front"
     claim_raw: list[str] = []
     front: list[str] = []
 
-    for raw in blocks:
-        text = join_lines(raw)
+    for i, text in enumerate(blocks):
         if _CLAIMS_START.match(text):
             section = "claims"
             continue
@@ -120,11 +150,13 @@ def parse(blocks: list[str]) -> Patent:
         if _DESCRIPTION_START.match(text):
             section = "description"
             continue
+        if section in ("front", "description") and _starts_unheaded_claims(blocks, i, section):
+            section = "claims"
 
         if _is_heading(text):
             key = _norm_heading(text)
             if section == "front" and key not in HEADINGS_DE:
-                front.append(text)  # all-caps title before the first known heading
+                front.append(text)  # all-caps line before the first known heading
                 continue
             if key in HEADINGS_DE or section == "description":
                 section = "description"
@@ -134,25 +166,23 @@ def parse(blocks: list[str]) -> Patent:
         if section == "front":
             front.append(text)
         elif section == "description":
+            p.numbered = p.numbered or bool(_PARA_NUM.match(text))
             p.description.append(Block("para", _PARA_NUM.sub("", text)))
         elif section == "claims":
-            claim_raw.append(raw)
+            claim_raw.append(text)
         elif section == "abstract":
             p.abstract.append(_PARA_NUM.sub("", text))
 
     p.claims = _split_claims(claim_raw)
 
-    if front:
-        p.title = front[0]
-        # Anything else before the first heading is body text, not bibliographic noise we can classify.
-        p.description[0:0] = [Block("para", t) for t in front[1:]]
+    # The first line is a title only if it looks like one AND the document has patent
+    # structure after it. Otherwise it is ordinary text and is kept as such.
+    structured = bool(p.claims or p.abstract or any(b.kind == "heading" for b in p.description))
+    if front and structured and _looks_like_title(front[0]):
+        p.title, front = front[0], front[1:]
+    p.numbered = p.numbered or any(_PARA_NUM.match(t) for t in front)
+    p.description[0:0] = [Block("para", _PARA_NUM.sub("", t)) for t in front]
 
-    if not p.title:
-        p.warnings.append("No title found.")
-    if not p.claims:
-        p.warnings.append("No claims section found - check the output carefully.")
-    if not p.abstract:
-        p.warnings.append("No abstract found.")
-    if not p.description:
-        p.warnings.append("No description found.")
+    if not (p.description or p.claims or p.abstract or p.title):
+        p.warnings.append("No text found in the document.")
     return p

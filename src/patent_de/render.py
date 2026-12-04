@@ -32,6 +32,7 @@ class GermanPatent:
     claims: list[str]
     abstract: list[str]
     footer: str = ""
+    number_paragraphs: bool = True  # [0001] numbering; off when the source had none
     warnings: list[str] = field(default_factory=list)
 
 
@@ -56,23 +57,38 @@ def render(patent: GermanPatent, out_path: str | Path, source_pdf: str | Path | 
     h2 = ParagraphStyle("h2", fontName=bold, fontSize=11, leading=16, spaceBefore=10, spaceAfter=6)
     claim = ParagraphStyle("claim", parent=body, leftIndent=9 * mm, firstLineIndent=-9 * mm)
 
-    story = [Paragraph("Beschreibung", h1), Paragraph(escape(patent.title), title)]
+    def body_text(text: str) -> str:
+        return escape(text).replace("\n", "<br/>")
+
+    story = []
+    if patent.description:
+        story.append(Paragraph("Beschreibung", h1))
+    if patent.title:
+        story.append(Paragraph(escape(patent.title), title))
     n = 0
     for kind, text in patent.description:
         if kind == "heading":
             story.append(Paragraph(escape(text), h2))
-        else:
+        elif patent.number_paragraphs:
             n += 1
-            story.append(Paragraph(f"[{n:04d}]&nbsp;&nbsp;{escape(text)}", body))
+            story.append(Paragraph(f"[{n:04d}]&nbsp;&nbsp;{body_text(text)}", body))
+        else:
+            story.append(Paragraph(body_text(text), body))
 
     if patent.claims:
-        story += [PageBreak(), Paragraph("Patentansprüche", h1)]
+        if story:
+            story.append(PageBreak())
+        story.append(Paragraph("Patentansprüche", h1))
         for i, text in enumerate(patent.claims, 1):
-            story.append(Paragraph(f"{i}.&nbsp;&nbsp;{escape(text)}", claim))
+            story.append(Paragraph(f"{i}.&nbsp;&nbsp;{body_text(text)}", claim))
 
     if patent.abstract:
-        story += [PageBreak(), Paragraph("Zusammenfassung", h1), Paragraph(escape(patent.title), title)]
-        story += [Paragraph(escape(t), body) for t in patent.abstract]
+        if story:
+            story.append(PageBreak())
+        story.append(Paragraph("Zusammenfassung", h1))
+        if patent.title:
+            story.append(Paragraph(escape(patent.title), title))
+        story += [Paragraph(body_text(t), body) for t in patent.abstract]
 
     def decorate(canvas, doc):
         canvas.saveState()
@@ -87,7 +103,7 @@ def render(patent: GermanPatent, out_path: str | Path, source_pdf: str | Path | 
     buf = io.BytesIO()
     SimpleDocTemplate(
         buf, pagesize=A4, leftMargin=25 * mm, rightMargin=20 * mm, topMargin=25 * mm, bottomMargin=22 * mm,
-        title=patent.title, author="", creator="patent-de",
+        title=patent.title or "Übersetzung", author="", creator="patent-de",
     ).build(story + [Spacer(1, 1)], onFirstPage=decorate, onLaterPages=decorate)
 
     out = fitz.open("pdf", buf.getvalue())

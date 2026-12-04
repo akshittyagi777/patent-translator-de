@@ -6,10 +6,22 @@ Small enough (~75M params, ~300 MB) for an old laptop; no GPU needed.
 from __future__ import annotations
 
 import os
+import re
 
 from ..split import split_clauses, split_long, split_sentences
 
 DEFAULT_MODEL = os.environ.get("PATENT_DE_MARIAN_MODEL", "Helsinki-NLP/opus-mt-en-de")
+# Claim connectives with one fixed German form. Matched only when they are a whole clause.
+FIXED_PHRASES = {
+    "characterised in that": "dadurch gekennzeichnet, dass",
+    "characterized in that": "dadurch gekennzeichnet, dass",
+    "characterised in that:": "dadurch gekennzeichnet, dass",
+    "characterized in that:": "dadurch gekennzeichnet, dass",
+    "comprising:": "umfassend:",
+    "wherein:": "wobei:",
+    "and": "und",
+    "or": "oder",
+}
 MAX_SRC_TOKENS = 200  # keep clauses short; Marian quality degrades on very long inputs
 
 
@@ -44,13 +56,29 @@ class MarianBackend:
         return out
 
     def translate(self, texts: list[str], kind: str = "description") -> list[str]:
+        """Each text may contain newlines (claim layout); they are preserved."""
         splitter = split_clauses if kind == "claim" else split_sentences
         pieces: list[str] = []
-        spans: list[tuple[int, int]] = []
+        layout: list[list[tuple[int, int]]] = []  # per text: one (start, end) span per line
         for t in texts:
-            start = len(pieces)
-            for clause in splitter(t) or [t]:
-                pieces.extend(split_long(clause, self._n_tokens, MAX_SRC_TOKENS))
-            spans.append((start, len(pieces)))
-        translated = self._translate_pieces(pieces)
-        return [" ".join(translated[a:b]) for a, b in spans]
+            spans = []
+            for line in t.split("\n"):
+                start = len(pieces)
+                for clause in splitter(line) or [line]:
+                    pieces.extend(split_long(clause, self._n_tokens, MAX_SRC_TOKENS))
+                spans.append((start, len(pieces)))
+            layout.append(spans)
+
+        # Never send to the model: fixed claim phrases, and pieces with no words in them
+        # (a bare "2." or "(3);" makes small NMT models invent unrelated sentences).
+        out: list[str | None] = [None] * len(pieces)
+        for i, piece in enumerate(pieces):
+            key = re.sub(r"\s+", " ", piece).strip().lower()
+            if key in FIXED_PHRASES:
+                out[i] = FIXED_PHRASES[key]
+            elif not re.search(r"[A-Za-z]{2,}", piece):
+                out[i] = piece
+        todo = [i for i, o in enumerate(out) if o is None]
+        for i, de in zip(todo, self._translate_pieces([pieces[i] for i in todo])):
+            out[i] = de
+        return ["\n".join(" ".join(out[a:b]) for a, b in spans) for spans in layout]

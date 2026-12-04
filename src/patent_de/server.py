@@ -158,6 +158,7 @@ def job_status(job_id: str):
     }
     if job.tr:  # available while translating: untranslated segments have an empty "de"
         out["segments"] = [asdict(s) for s in job.tr.segments]
+        out["numbered"] = job.tr.numbered
     if job.status == "done" and job.tr:
         out.update(warnings=job.tr.warnings, stats=job.tr.stats)
     return out

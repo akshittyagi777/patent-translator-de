@@ -140,3 +140,43 @@ def test_ui_api(sample, monkeypatch):
         r = c.post(f"/api/jobs/{job}/download/{fmt}", json={"edits": {"0": "Neu"}})
         assert r.status_code == 200 and r.content.startswith(magic)
         assert f'my_patent.de.{fmt}' in r.headers["content-disposition"]
+
+
+# ---- real-world layouts ---------------------------------------------------
+
+def test_claims_only_double_spaced_pdf(tmp_path):
+    """No title, no headings, every visual line its own PDF block."""
+    import make_claims_sample
+
+    from patent_de.pipeline import translate_document, write_output
+
+    src = tmp_path / "claims.pdf"
+    make_claims_sample.main(str(src))
+    pat = parse(extract(src).blocks)
+    assert pat.title == "" and not pat.description and not pat.numbered
+    assert len(pat.claims) == 8
+    lines = pat.claims[0].split("\n")  # layout of claim 1 is kept
+    assert lines[1] == "a caliper housing (3); and" and "characterised in that" in lines
+    assert lines[2].endswith("of the pad carrier (4);")  # wrapped lines were re-joined
+
+    tr = translate_document(src, Fake())
+    write_output(tr, tmp_path / "o.pdf")
+    text = "\n".join(p.get_text() for p in fitz.open(tmp_path / "o.pdf"))
+    assert "Patentansprüche" in text and "Beschreibung" not in text and "[0001]" not in text
+
+
+def test_first_line_is_not_assumed_to_be_title():
+    pat = parse(["This is an ordinary sentence that opens a document.", "Another paragraph follows it."])
+    assert pat.title == "" and [b.text for b in pat.description][0].startswith("This is an ordinary")
+    pat = parse(["Nozzle for hydrogen injection", "1. A nozzle comprising a housing.", "2. The nozzle of claim 1."])
+    assert pat.title == "Nozzle for hydrogen injection" and len(pat.claims) == 2
+
+
+def test_marian_never_sends_wordless_pieces_to_model():
+    from patent_de.backends.marian import MarianBackend
+
+    be = MarianBackend.__new__(MarianBackend)  # no model load
+    be._n_tokens = lambda t: len(t.split())
+    be._translate_pieces = lambda pieces: [f"DE<{p}>" for p in pieces]
+    out = be.translate(["2. The device.\ncharacterised in that\n(3);"], kind="claim")[0].split("\n")
+    assert out[0].startswith("2. DE<") and out[1] == "dadurch gekennzeichnet, dass" and out[2] == "(3);"

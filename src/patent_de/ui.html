@@ -55,6 +55,7 @@
   .row { display: grid; grid-template-columns: 76px 1fr 1fr; border-top: 1px solid var(--line); }
   .row:first-child { border-top: 0; }
   .row > div { padding: 10px 14px; min-width: 0; overflow-wrap: anywhere; }
+  .en, .de { white-space: pre-wrap; }
   .row > div + div { border-left: 1px solid var(--line); }
   .row.head { background: var(--bg); font-weight: 600; font-size: 12px; letter-spacing: .04em;
               text-transform: uppercase; color: var(--muted); }
@@ -196,7 +197,7 @@ function build(j) {
     if (seg.section !== section) { section = seg.section; const sr = el("div", "row section"); sr.append(el("div", "", SECTION[section])); grid.append(sr); }
     const row = el("div", "row " + seg.kind); row.id = "row-" + seg.id;
     let label = "";
-    if (seg.kind === "para") label = "[" + String(n.para = (n.para || 0) + 1).padStart(4, "0") + "]";
+    if (seg.kind === "para" && j.numbered) label = "[" + String(n.para = (n.para || 0) + 1).padStart(4, "0") + "]";
     if (seg.kind === "claim") label = (n.claim = (n.claim || 0) + 1) + ".";
     const de = el("div", "de pending", "…");
     de.spellcheck = false; de.lang = "de"; de.dataset.id = seg.id; de.style.padding = "10px 14px";
@@ -240,7 +241,7 @@ function update(j) {
   const s = j.stats;
   sum.replaceChildren(
     el("b", "", j.filename),
-    el("span", "muted", s.paragraphs + " paragraphs · " + s.claims + " claims · translated in " + fmtTime(s.seconds)
+    el("span", "muted", [s.paragraphs && s.paragraphs + " paragraphs", s.claims && s.claims + " claims"].filter(Boolean).join(" · ") + " · translated in " + fmtTime(s.seconds)
       + (s.drawing_pages ? " · " + s.drawing_pages + " drawing page(s) kept in the PDF" : ""))
   );
   const w = $("warnings");
