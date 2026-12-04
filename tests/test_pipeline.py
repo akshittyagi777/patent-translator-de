@@ -244,3 +244,19 @@ def test_patent_wording_rewrites():
     assert not _check_terms("a device consisting of a lid", "ein Gerät bestehend aus einem Deckel")
     cases = _case_map(["The SRS is sent by the network device."])
     assert _preedit("METHOD FOR TRANSMITTING SRS", "title", cases) == "Method for transmitting SRS"
+
+
+def test_segments_carry_source_page(tmp_path, sample_docx):
+    import make_published_sample
+
+    from patent_de.pipeline import translate_document
+
+    src = tmp_path / "published.pdf"
+    make_published_sample.main(str(src))
+    segs = translate_document(src, Fake()).segments
+    pages = [s.page for s in segs]
+    assert segs[0].kind == "title" and segs[0].page == 1  # taken from the front page
+    body = [s.page for s in segs if s.section == "description"]
+    assert body[0] == 2 and body == sorted(body) and max(body) >= 4
+    assert all(p >= 1 for p in pages)
+    assert all(s.page == 0 for s in translate_document(sample_docx, Fake()).segments)  # Word has no pages

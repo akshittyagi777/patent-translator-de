@@ -16,7 +16,8 @@ uv run patent-de ui
 
 This opens the translator in your browser (served from `127.0.0.1` only). Drop in a
 PDF or `.docx`; English and German appear side by side and the German fills in passage
-by passage as it is translated. Click any German text to correct it, then download the
+by passage as it is translated. For PDFs each source page is shown as its own sheet, so
+you can find your place against the original. Click any German text to correct it, then download the
 result as PDF or Word — downloads include your corrections. Stop it with Ctrl+C.
 
 If the model is already downloaded, `ui` switches to offline mode automatically and

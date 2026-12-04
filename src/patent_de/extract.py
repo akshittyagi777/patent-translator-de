@@ -36,6 +36,8 @@ _LINE_NO = re.compile(r"^\d{1,3}$")
 @dataclass
 class Extracted:
     blocks: list[str] = field(default_factory=list)  # one string per paragraph, no line breaks
+    block_pages: list[int] = field(default_factory=list)  # 1-based source page of each block (PDF only)
+    front_page: int = 0  # 1-based page the title/abstract were taken from, 0 if none
     drawing_pages: list[int] = field(default_factory=list)  # 0-based page indices
     used_ocr: bool = False
     n_pages: int = 0
@@ -312,7 +314,8 @@ def _front_page(pieces: list[_Line], width: float) -> tuple[str, list[str]]:
 
 # ---------------------------------------------------------------- paragraphs
 
-def _paragraphs(lines: list[_Line]) -> list[str]:
+def _paragraphs(lines: list[_Line], pages_out: list[int] | None = None) -> list[str]:
+    """Paragraph texts; if pages_out is given, the 1-based page each one starts on is appended to it."""
     if not lines:
         return []
     # Line pitch inside a paragraph: the lower quartile of all line-to-line distances
@@ -358,7 +361,14 @@ def _paragraphs(lines: list[_Line]) -> list[str]:
             paras.append([cur])
         else:
             paras[-1].append(cur)
-    return [t for t in (_join_para(p, vocab) for p in paras) if t]
+    out = []
+    for para in paras:
+        text = _join_para(para, vocab)
+        if text:
+            out.append(text)
+            if pages_out is not None:
+                pages_out.append(para[0].page + 1)
+    return out
 
 
 def _vocabulary(lines: list[_Line]) -> set[str]:
@@ -452,6 +462,8 @@ def extract(pdf_path: str | Path, force_ocr: bool = False) -> Extracted:
             continue
         if sum(bool(_INID.match(p.text)) for p in pieces) >= 4:  # bibliographic front page
             title, abstract = _front_page(pieces, pg["width"])
+            if (title and not result.title) or (abstract and not result.abstract):
+                result.front_page = result.front_page or i + 1
             result.title = result.title or title
             result.abstract = result.abstract or abstract
             skipped_front += 1
@@ -469,7 +481,9 @@ def extract(pdf_path: str | Path, force_ocr: bool = False) -> Extracted:
             result.drawing_pages.append(i)
             continue
         if i in plain_ocr:
-            result.blocks.extend(b for b in plain_ocr[i] if b and not _PAGE_NUM.match(b))
+            kept = [b for b in plain_ocr[i] if b and not _PAGE_NUM.match(b)]
+            result.blocks.extend(kept)
+            result.block_pages.extend([i + 1] * len(kept))
             continue
 
         body = [p for p in pieces
@@ -482,7 +496,9 @@ def extract(pdf_path: str | Path, force_ocr: bool = False) -> Extracted:
                 page_lines.remove(edge)
         lines.extend(page_lines)
 
-    result.blocks = _tidy_ocr_spacing(_paragraphs(lines)) + result.blocks
+    para_pages: list[int] = []
+    result.blocks = _tidy_ocr_spacing(_paragraphs(lines, para_pages)) + result.blocks
+    result.block_pages = para_pages + result.block_pages
     result.title = _tidy_ocr_spacing([result.title])[0] if result.title else ""
     result.abstract = _tidy_ocr_spacing(result.abstract)
     if skipped_front:

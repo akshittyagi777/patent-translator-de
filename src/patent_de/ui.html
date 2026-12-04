@@ -51,7 +51,18 @@
   details summary { cursor: pointer; font-weight: 600; }
   details ul { margin: 8px 0 0; padding-left: 20px; }
 
-  .grid { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+  /* Each source page is its own sheet of paper; passages stay separated inside it. */
+  .sheet { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; overflow: hidden;
+           margin: 0 0 28px; box-shadow: 0 1px 2px rgba(28,35,33,.06), 0 8px 24px -12px rgba(28,35,33,.18); }
+  .sheet-tab { display: flex; justify-content: space-between; align-items: baseline; padding: 9px 14px 8px;
+               font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted);
+               border-bottom: 1px solid var(--line); background: linear-gradient(#fbfaf7, var(--panel)); }
+  .sheet-tab b { color: var(--ink); font-weight: 650; }
+  .sheet > .row:first-child, .sheet-tab + .row { border-top: 0; }
+  .colhead { position: sticky; top: var(--hh, 60px); z-index: 2; background: var(--bg); border: 0;
+             margin: 0 1px 6px; }
+  .colhead > div { padding-top: 6px; padding-bottom: 6px; }
+  .colhead > div + div { border-left-color: transparent; }
   .row { display: grid; grid-template-columns: 76px 1fr 1fr; border-top: 1px solid var(--line); }
   .row:first-child { border-top: 0; }
   .row > div { padding: 10px 14px; min-width: 0; overflow-wrap: anywhere; }
@@ -190,11 +201,27 @@ function build(j) {
   built = true;
   show("result"); $("actions").classList.remove("hidden");
   const grid = $("grid"); grid.replaceChildren();
-  const head = el("div", "row head"); head.append(el("div", "", "#"), el("div", "", "English (source)"), el("div", "", "German (editable)"));
+  const head = el("div", "row head colhead"); head.append(el("div", "", "#"), el("div", "", "English (source)"), el("div", "", "German (editable)"));
   grid.append(head);
-  let section = null; const n = {};
+  const hasPages = j.segments.some(s => s.page > 0);
+  const lastPage = Math.max(0, ...j.segments.map(s => s.page));
+  let section = null, page = null, sheet = null; const n = {};
   for (const seg of j.segments) {
-    if (seg.section !== section) { section = seg.section; const sr = el("div", "row section"); sr.append(el("div", "", SECTION[section])); grid.append(sr); }
+    if (sheet === null || (hasPages && seg.page !== page)) {   // a new source page: start a new sheet
+      page = seg.page;
+      sheet = el("section", "sheet");
+      if (hasPages) {
+        const tab = el("div", "sheet-tab");
+        const left = el("span"); left.append(el("b", "", page > 0 ? "Page " + page : "Front page"), document.createTextNode(page > 0 ? " of " + lastPage : ""));
+        tab.append(left, el("span", "", "source page"));
+        sheet.append(tab);
+      }
+      grid.append(sheet);
+      if (seg.section === section) {   // same section continues over the page break
+        const cont = el("div", "row section"); cont.append(el("div", "", SECTION[section] + " (continued)")); sheet.append(cont);
+      }
+    }
+    if (seg.section !== section) { section = seg.section; const sr = el("div", "row section"); sr.append(el("div", "", SECTION[section])); sheet.append(sr); }
     const row = el("div", "row " + seg.kind); row.id = "row-" + seg.id;
     let label = "";
     if (seg.kind === "claim") label = (n.claim = (n.claim || 0) + 1) + ".";
@@ -204,7 +231,7 @@ function build(j) {
     de.addEventListener("paste", (e) => { e.preventDefault(); document.execCommand("insertText", false, e.clipboardData.getData("text/plain")); });
     const deCell = el("div"); deCell.style.padding = "0"; deCell.append(de);
     row.append(el("div", "num", label), el("div", "en", seg.en), deCell);
-    grid.append(row);
+    sheet.append(row);
   }
   window.scrollTo(0, 0);
 }

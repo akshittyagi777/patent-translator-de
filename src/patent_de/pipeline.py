@@ -27,6 +27,7 @@ class Segment:
     de: str = ""
     fixed: bool = False  # heading with a conventional German form; not machine translated
     warn: str = ""  # e.g. number mismatch
+    page: int = 0  # 1-based page of the source this segment starts on (0 = unknown)
 
 
 @dataclass
@@ -132,9 +133,11 @@ def translate_document(
 ) -> Translation:
     t0 = time.time()
     ex = load(path, force_ocr=force_ocr)
-    patent = parse(ex.blocks)
-    patent.title = patent.title or ex.title  # published documents: taken from the front page
-    patent.abstract = patent.abstract or ex.abstract
+    patent = parse(ex.blocks, ex.block_pages)
+    if not patent.title and ex.title:  # published documents: taken from the front page
+        patent.title, patent.title_page = ex.title, ex.front_page
+    if not patent.abstract and ex.abstract:
+        patent.abstract, patent.abstract_pages = ex.abstract, [ex.front_page] * len(ex.abstract)
     tr = Translation(
         warnings=list(patent.warnings),
         source_path=Path(path),
@@ -150,17 +153,20 @@ def translate_document(
 
     segs = tr.segments
 
-    def add(section: str, kind: str, en: str, fixed_de: str | None = None) -> None:
-        segs.append(Segment(len(segs), section, kind, en, de=fixed_de or "", fixed=bool(fixed_de)))
+    def add(section: str, kind: str, en: str, fixed_de: str | None = None, page: int = 0) -> None:
+        segs.append(Segment(len(segs), section, kind, en, de=fixed_de or "", fixed=bool(fixed_de), page=page))
+
+    def page_of(pages: list[int], i: int) -> int:
+        return pages[i] if i < len(pages) else 0
 
     if patent.title:
-        add("title", "title", patent.title)
+        add("title", "title", patent.title, page=patent.title_page)
     for b in patent.description:
-        add("description", b.kind, b.text, b.fixed_de if b.kind == "heading" else None)
-    for c in patent.claims:
-        add("claims", "claim", c)
-    for a in patent.abstract:
-        add("abstract", "abstract", a)
+        add("description", b.kind, b.text, b.fixed_de if b.kind == "heading" else None, page=b.page)
+    for i, c in enumerate(patent.claims):
+        add("claims", "claim", c, page=page_of(patent.claim_pages, i))
+    for i, a in enumerate(patent.abstract):
+        add("abstract", "abstract", a, page=page_of(patent.abstract_pages, i))
 
     cases = _case_map([s.en for s in segs])
     todo = [s for s in segs if not s.fixed]
