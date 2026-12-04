@@ -42,6 +42,19 @@ uv run patent-de serve                       # http://127.0.0.1:8080
 curl -F file=@patent.pdf http://127.0.0.1:8080/translate -o patent.de.pdf
 ```
 
+## Windows: guided script
+
+`translate.ps1` uses two fixed folders on the Desktop: it reads from `translation`
+and writes to `Out` (both are created if missing). It lists the files, asks which
+one to translate and what to call the output, and loops until you say stop.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\translate.ps1
+```
+
+Run it from inside the project folder. `-ExecutionPolicy Bypass` is needed because
+Windows blocks unsigned scripts by default; it applies to this one run only.
+
 ## Checking a new machine
 
 After `uv sync`, run the preflight check. It runs the tests, translates the sample
