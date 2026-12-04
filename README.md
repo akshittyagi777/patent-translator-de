@@ -46,7 +46,8 @@ curl -F file=@patent.pdf http://127.0.0.1:8080/translate -o patent.de.pdf
 
 `translate.ps1` uses two fixed folders on the Desktop: it reads from `translation`
 and writes to `Out` (both are created if missing). It lists the files, asks which
-one to translate and what to call the output, and loops until you say stop.
+one to translate and what to call the output, and loops until you say stop. Input can
+be PDF or Word; end the output name with `.docx` to get Word instead of PDF.
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\translate.ps1

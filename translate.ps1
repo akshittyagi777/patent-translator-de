@@ -10,7 +10,7 @@ $ErrorActionPreference = 'Stop'
 $desktop = [Environment]::GetFolderPath('Desktop')
 $inDir   = Join-Path $desktop 'translation'
 $outDir  = Join-Path $desktop 'Out'
-$exts    = @('.pdf')
+$exts    = @('.pdf', '.docx')   # input and output formats
 
 New-Item -ItemType Directory -Force -Path $inDir, $outDir | Out-Null
 Set-Location $PSScriptRoot
@@ -26,7 +26,7 @@ while ($true) {
     $files = @(Get-ChildItem -Path $inDir -File | Where-Object { $exts -contains $_.Extension.ToLower() } | Sort-Object Name)
     if ($files.Count -eq 0) {
         Write-Host ''
-        Write-Host "No files to translate. Put a PDF into: $inDir" -ForegroundColor Yellow
+        Write-Host "No files to translate. Put a PDF or Word file into: $inDir" -ForegroundColor Yellow
         exit 1
     }
 
@@ -48,9 +48,9 @@ while ($true) {
         if ($null -eq $inFile) { Write-Host '  Not found. Type a number from the list or the file name.' -ForegroundColor Yellow }
     }
 
-    # --- output: a name; ".pdf" is added if missing
+    # --- output: a name ending in .pdf or .docx; ".pdf" is added if missing
     $default = $inFile.BaseName + '.de'
-    $outName = (Read-Host "Output name (Enter for '$default')").Trim().Trim('"')
+    $outName = (Read-Host "Output name, end with .docx for Word (Enter for '$default.pdf')").Trim().Trim('"')
     if ($outName -eq '') { $outName = $default }
     $outName = [IO.Path]::GetFileName($outName)
     if ($exts -notcontains [IO.Path]::GetExtension($outName).ToLower()) { $outName = $outName + '.pdf' }
