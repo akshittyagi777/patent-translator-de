@@ -9,3 +9,4 @@ out/
 *.pdf
 !tests/fixtures/*.pdf
 .env
+preflight_report.txt

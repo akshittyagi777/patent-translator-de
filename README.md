@@ -24,6 +24,19 @@ uv run patent-de serve                       # http://127.0.0.1:8080
 curl -F file=@patent.pdf http://127.0.0.1:8080/translate -o patent.de.pdf
 ```
 
+## Checking a new machine
+
+After `uv sync`, run the preflight check. It runs the tests, translates the sample
+PDF, repeats the translation with the model hub blocked, and prints
+`READY FOR DEMO` or the step that failed.
+
+```bash
+uv run python scripts/preflight.py
+```
+
+It writes `preflight_report.txt` (machine details, timings, errors — no document
+text) that can be sent back for debugging.
+
 ## How it works
 
 ```
