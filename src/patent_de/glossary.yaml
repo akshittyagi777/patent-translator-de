@@ -1,0 +1,19 @@
+# EN -> DE patent terminology. Used by the LLM backend (injected into the prompt)
+# and by the QA check (warns when a source term's German form is missing).
+# Add client / technology-specific terms here.
+terms:
+  "comprising": "umfassend"
+  "consisting of": "bestehend aus"
+  "characterized in that": "dadurch gekennzeichnet, dass"
+  "wherein": "wobei"
+  "according to claim": "nach Anspruch"
+  "according to any one of the preceding claims": "nach einem der vorhergehenden Ansprüche"
+  "embodiment": "Ausführungsform"
+  "prior art": "Stand der Technik"
+  "person skilled in the art": "Fachmann"
+  "apparatus": "Vorrichtung"
+  "device": "Vorrichtung"
+  "method": "Verfahren"
+  "configured to": "dazu eingerichtet"
+  "at least one": "mindestens ein"
+  "a plurality of": "eine Vielzahl von"

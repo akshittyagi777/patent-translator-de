@@ -1,0 +1,25 @@
+# `docker compose up translator`            -> CPU service with the small NMT model
+# `docker compose --profile llm up`         -> adds a local Ollama server for the LLM backend
+services:
+  translator:
+    build: .
+    ports: ["127.0.0.1:8080:8080"]   # loopback only; put your own reverse proxy / VPN in front
+    environment:
+      PATENT_DE_BACKEND: ${PATENT_DE_BACKEND:-marian}
+      PATENT_DE_LLM_URL: http://ollama:11434/v1
+      PATENT_DE_LLM_MODEL: ${PATENT_DE_LLM_MODEL:-gemma3:12b}
+    networks: [internal]
+
+  ollama:
+    profiles: [llm]
+    image: ollama/ollama
+    volumes: ["ollama:/root/.ollama"]
+    networks: [internal, egress]   # egress only needed for the one-time `ollama pull`; drop it afterwards
+    # GPU hosts: uncomment
+    # deploy: {resources: {reservations: {devices: [{driver: nvidia, count: all, capabilities: [gpu]}]}}}
+
+networks:
+  internal: {internal: true}   # no route to the internet
+  egress: {}
+volumes:
+  ollama: {}
