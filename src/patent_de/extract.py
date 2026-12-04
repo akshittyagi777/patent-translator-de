@@ -24,6 +24,7 @@ class Extracted:
     drawing_pages: list[int] = field(default_factory=list)  # 0-based page indices
     used_ocr: bool = False
     n_pages: int = 0
+    skipped_tables: int = 0
 
 
 def _ocr_page(page: fitz.Page, lang: str = "eng") -> str:

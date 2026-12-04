@@ -1,4 +1,4 @@
-"""PDF (EN) -> structured patent -> translate -> German patent PDF."""
+"""Document (EN, PDF or DOCX) -> aligned EN/DE segments -> German patent (PDF or DOCX)."""
 
 from __future__ import annotations
 
@@ -6,13 +6,37 @@ import json
 import re
 import time
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
+from typing import Callable
 
 from .backends.base import Backend
-from .extract import extract
+from .extract import Extracted, extract
 from .render import GermanPatent, render
 from .sections import parse
+
+CHUNK = 4  # segments per backend call; small so progress updates are frequent
+
+
+@dataclass
+class Segment:
+    id: int
+    section: str  # "title" | "description" | "claims" | "abstract"
+    kind: str  # "title" | "heading" | "para" | "claim" | "abstract"
+    en: str
+    de: str = ""
+    fixed: bool = False  # heading with a conventional German form; not machine translated
+    warn: str = ""  # e.g. number mismatch
+
+
+@dataclass
+class Translation:
+    segments: list[Segment] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
+    stats: dict = field(default_factory=dict)
+    source_path: Path | None = None
+    drawing_pages: list[int] = field(default_factory=list)
+    model: str = ""
 
 
 @dataclass
@@ -42,86 +66,150 @@ def _numbers(text: str) -> Counter:
     return Counter(re.findall(r"\d+", text))
 
 
-def _check_numbers(label: str, src: str, tgt: str, warnings: list[str]) -> None:
+def check_numbers(src: str, tgt: str) -> str:
     """Reference signs, claim back-references and values must survive translation."""
     s, t = _numbers(src), _numbers(tgt)
-    if s != t:
-        missing = sorted((s - t).elements())
-        extra = sorted((t - s).elements())
-        warnings.append(f"{label}: numbers differ (missing {missing or '-'}, extra {extra or '-'})")
+    if s == t:
+        return ""
+    missing = ", ".join(sorted((s - t).elements())) or "-"
+    extra = ", ".join(sorted((t - s).elements())) or "-"
+    return f"numbers differ (missing: {missing}; extra: {extra})"
 
 
-def translate_pdf(
-    pdf_in: str | Path,
-    pdf_out: str | Path,
+def load(path: str | Path, force_ocr: bool = False) -> Extracted:
+    path = Path(path)
+    if path.suffix.lower() == ".docx":
+        from .docx_io import extract_docx
+
+        return extract_docx(path)
+    return extract(path, force_ocr=force_ocr)
+
+
+# backend "kind" for each segment kind
+_BACKEND_KIND = {"title": "title", "heading": "heading", "para": "description", "claim": "claim", "abstract": "abstract"}
+_LABEL = {"title": "Titel", "heading": "Überschrift", "para": "Absatz", "claim": "Anspruch", "abstract": "Zusammenfassung"}
+
+
+def translate_document(
+    path: str | Path,
+    backend: Backend,
+    force_ocr: bool = False,
+    progress: Callable[[int, int, "Translation"], None] | None = None,
+) -> Translation:
+    t0 = time.time()
+    ex = load(path, force_ocr=force_ocr)
+    patent = parse(ex.blocks)
+    tr = Translation(
+        warnings=list(patent.warnings),
+        source_path=Path(path),
+        drawing_pages=ex.drawing_pages,
+        model=getattr(backend, "model_name", backend.name),
+    )
+    if ex.used_ocr:
+        tr.warnings.append("Source had no text layer; OCR was used. Proofread numbers and formulae.")
+    if getattr(ex, "skipped_tables", 0):
+        tr.warnings.append(f"{ex.skipped_tables} table(s) in the Word file were skipped.")
+
+    segs = tr.segments
+
+    def add(section: str, kind: str, en: str, fixed_de: str | None = None) -> None:
+        segs.append(Segment(len(segs), section, kind, en, de=fixed_de or "", fixed=bool(fixed_de)))
+
+    if patent.title:
+        add("title", "title", patent.title)
+    for b in patent.description:
+        add("description", b.kind, b.text, b.fixed_de if b.kind == "heading" else None)
+    for c in patent.claims:
+        add("claims", "claim", c)
+    for a in patent.abstract:
+        add("abstract", "abstract", a)
+
+    todo = [s for s in segs if not s.fixed]
+    done = 0
+    if progress:
+        progress(0, len(todo), tr)  # segments are visible to the caller from here on
+    # Translate in document order (so a viewer sees the text fill in top to bottom),
+    # batching consecutive segments of the same kind.
+    i = 0
+    while i < len(todo):
+        kind = todo[i].kind
+        chunk = [todo[i]]
+        while len(chunk) < CHUNK and i + len(chunk) < len(todo) and todo[i + len(chunk)].kind == kind:
+            chunk.append(todo[i + len(chunk)])
+        out = backend.translate([_preedit(s.en, kind) for s in chunk], kind=_BACKEND_KIND[kind])
+        for s, de in zip(chunk, out):
+            s.warn = check_numbers(s.en, _postedit(de, _BACKEND_KIND[kind]))
+            s.de = _postedit(de, _BACKEND_KIND[kind])
+        i += len(chunk)
+        done += len(chunk)
+        if progress:
+            progress(done, len(todo), tr)
+
+    counters: dict[str, int] = {}
+    for s in segs:
+        counters[s.kind] = counters.get(s.kind, 0) + 1
+        if s.warn:
+            tr.warnings.append(f"{_LABEL[s.kind]} {counters[s.kind]}: {s.warn}")
+
+    tr.stats = {
+        "pages_in": ex.n_pages,
+        "drawing_pages": len(ex.drawing_pages),
+        "paragraphs": sum(s.kind == "para" for s in segs),
+        "claims": sum(s.kind == "claim" for s in segs),
+        "ocr": ex.used_ocr,
+        "backend": backend.name,
+        "model": tr.model,
+        "seconds": round(time.time() - t0, 1),
+    }
+    return tr
+
+
+def to_german(tr: Translation, edits: dict[int, str] | None = None) -> GermanPatent:
+    """Assemble the German document; `edits` maps segment id -> corrected German text."""
+    edits = edits or {}
+
+    def de(s: Segment) -> str:
+        return re.sub(r"\s+", " ", edits.get(s.id, s.de)).strip()
+
+    by = lambda section: [s for s in tr.segments if s.section == section]  # noqa: E731
+    title = by("title")
+    return GermanPatent(
+        title=de(title[0]) if title else "",
+        description=[("heading" if s.kind == "heading" else "para", de(s)) for s in by("description")],
+        claims=[de(s) for s in by("claims")],
+        abstract=[de(s) for s in by("abstract")],
+    )
+
+
+def write_output(tr: Translation, out_path: str | Path, edits: dict[int, str] | None = None) -> None:
+    """Write .pdf or .docx depending on the extension of out_path."""
+    out_path = Path(out_path)
+    german = to_german(tr, edits)
+    if out_path.suffix.lower() == ".docx":
+        from .docx_io import render_docx
+
+        render_docx(german, out_path)
+        return
+    src = tr.source_path if tr.source_path and tr.source_path.suffix.lower() == ".pdf" else None
+    render(german, out_path, source_pdf=src, drawing_pages=tr.drawing_pages if src else None)
+
+
+def translate_file(
+    path_in: str | Path,
+    path_out: str | Path,
     backend: Backend,
     force_ocr: bool = False,
     review_json: str | Path | None = None,
 ) -> Result:
-    t0 = time.time()
-    ex = extract(pdf_in, force_ocr=force_ocr)
-    patent = parse(ex.blocks)
-    warnings = list(patent.warnings)
-    if ex.used_ocr:
-        warnings.append("Source had no text layer; OCR was used. Proofread numbers and formulae.")
-
-    review: list[dict] = []
-
-    def tr(texts: list[str], kind: str, label: str) -> list[str]:
-        if not texts:
-            return []
-        out = [_postedit(t, kind) for t in backend.translate([_preedit(t, kind) for t in texts], kind=kind)]
-        for i, (s, t) in enumerate(zip(texts, out), 1):
-            _check_numbers(f"{label} {i}", s, t, warnings)
-            review.append({"section": label, "n": i, "en": s, "de": t})
-        return out
-
-    title = tr([patent.title], "title", "Titel")[0] if patent.title else ""
-
-    paras = [b.text for b in patent.description if b.kind == "para"]
-    heads = [b.text for b in patent.description if b.kind == "heading" and not b.fixed_de]
-    paras_de = iter(tr(paras, "description", "Absatz"))
-    heads_de = iter(tr(heads, "heading", "Überschrift"))
-    description = []
-    for b in patent.description:
-        if b.kind == "para":
-            description.append(("para", next(paras_de)))
-        else:
-            description.append(("heading", b.fixed_de or next(heads_de)))
-
-    claims = tr(patent.claims, "claim", "Anspruch")
-    abstract = tr(patent.abstract, "abstract", "Zusammenfassung")
-
-    model = getattr(backend, "model_name", backend.name)
-    render(
-        GermanPatent(
-            title=title,
-            description=description,
-            claims=claims,
-            abstract=abstract,
-            footer=f"Maschinelle Übersetzung ({model}) – nicht geprüft",
-        ),
-        pdf_out,
-        source_pdf=pdf_in,
-        drawing_pages=ex.drawing_pages,
-    )
-
+    tr = translate_document(path_in, backend, force_ocr=force_ocr)
+    write_output(tr, path_out)
     if review_json:
         Path(review_json).write_text(
-            json.dumps({"warnings": warnings, "segments": review}, ensure_ascii=False, indent=2), encoding="utf-8"
+            json.dumps({"warnings": tr.warnings, "segments": [asdict(s) for s in tr.segments]},
+                       ensure_ascii=False, indent=2),
+            encoding="utf-8",
         )
+    return Result(out_path=Path(path_out), warnings=tr.warnings, stats=tr.stats)
 
-    return Result(
-        out_path=Path(pdf_out),
-        warnings=warnings,
-        stats={
-            "pages_in": ex.n_pages,
-            "drawing_pages": len(ex.drawing_pages),
-            "paragraphs": len(paras),
-            "claims": len(claims),
-            "ocr": ex.used_ocr,
-            "backend": backend.name,
-            "model": model,
-            "seconds": round(time.time() - t0, 1),
-        },
-    )
+
+translate_pdf = translate_file  # backwards-compatible name

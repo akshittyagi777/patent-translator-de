@@ -85,16 +85,21 @@ def _split_claims(raw_blocks: list[str]) -> list[str]:
     """Split claim text on sequential '1.', '2.', ... at line starts."""
     claims: list[list[str]] = []
     expected = 1
+    numbered = 0
     for line in "\n".join(raw_blocks).splitlines():
         m = _CLAIM_NUM.match(line)
         if m and int(m.group(1)) == expected:
             claims.append([line[m.end():]])
             expected += 1
+            numbered += 1
         elif claims:
             claims[-1].append(line)
         elif line.strip():
             claims.append([line])  # unnumbered preamble; treat as claim 1
             expected = 2
+    if not numbered:
+        # Word auto-numbering is not part of the text: treat each paragraph as one claim.
+        return [c for c in (join_lines(b) for b in raw_blocks) if c]
     return [c for c in (join_lines("\n".join(c)) for c in claims) if c]
 
 

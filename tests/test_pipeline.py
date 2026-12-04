@@ -74,3 +74,69 @@ def test_llm_refuses_public_host():
     assert_private("http://127.0.0.1:11434/v1")
     with pytest.raises(PermissionError):
         assert_private("http://8.8.8.8/v1")
+
+
+# ---- DOCX + UI API -------------------------------------------------------
+
+@pytest.fixture(scope="module")
+def sample_docx(tmp_path_factory):
+    import re
+
+    from docx import Document
+
+    d = Document()
+    for kind, text in make_sample.DOC:
+        if kind != "b":
+            # Word auto-numbers claims, so the "1." is not in the paragraph text
+            d.add_paragraph(re.sub(r"^\d+\. ", "", text) if kind == "p" else text)
+    p = tmp_path_factory.mktemp("d") / "sample_en.docx"
+    d.save(str(p))
+    return p
+
+
+def test_docx_in_docx_out_and_live_progress(sample_docx, tmp_path):
+    from docx import Document
+
+    from patent_de.pipeline import translate_document, write_output
+
+    seen = []
+
+    def progress(done, total, tr):
+        seen.append((done, total, sum(bool(s.de) for s in tr.segments)))
+
+    tr = translate_document(sample_docx, Fake(), progress=progress)
+    assert sum(s.kind == "claim" for s in tr.segments) == 3
+    assert seen[0][0] == 0 and seen[-1][0] == seen[-1][1]
+    assert [s[2] for s in seen] == sorted(s[2] for s in seen) and seen[0][2] < seen[-1][2]  # fills in gradually
+
+    out = tmp_path / "o.docx"
+    write_output(tr, out, edits={0: "Mein Titel"})
+    texts = [p.text for p in Document(str(out)).paragraphs]
+    assert "Mein Titel" in texts and "Patentansprüche" in texts and "Zusammenfassung" in texts
+    write_output(tr, tmp_path / "o.pdf")
+    pdf_text = "\n".join(p.get_text() for p in fitz.open(tmp_path / "o.pdf"))
+    assert "Maschinelle" not in pdf_text  # no model footer
+
+
+def test_ui_api(sample, monkeypatch):
+    import time
+
+    from fastapi.testclient import TestClient
+
+    from patent_de import server
+
+    monkeypatch.setattr(server, "_backend", lambda: Fake())
+    c = TestClient(server.app)
+    assert "Patent Translator" in c.get("/").text
+    assert c.post("/api/jobs", files={"file": ("x.txt", b"hello")}).status_code == 400
+    job = c.post("/api/jobs", files={"file": ("my patent.pdf", sample.read_bytes())}).json()["id"]
+    for _ in range(100):
+        j = c.get(f"/api/jobs/{job}").json()
+        if j["status"] in ("done", "error"):
+            break
+        time.sleep(0.05)
+    assert j["status"] == "done" and all(s["de"] for s in j["segments"])
+    for fmt, magic in (("pdf", b"%PDF"), ("docx", b"PK")):
+        r = c.post(f"/api/jobs/{job}/download/{fmt}", json={"edits": {"0": "Neu"}})
+        assert r.status_code == 200 and r.content.startswith(magic)
+        assert f'my_patent.de.{fmt}' in r.headers["content-disposition"]

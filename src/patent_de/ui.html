@@ -1,0 +1,296 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Patent Translator EN → DE</title>
+<style>
+  :root {
+    --bg: #f6f5f1; --panel: #ffffff; --ink: #1c2321; --muted: #66706c; --line: #dedbd2;
+    --accent: #1f5c4a; --accent-ink: #ffffff; --accent-soft: #e4efea;
+    --warn-bg: #fff4d6; --warn-line: #e0b84a; --warn-ink: #6b4e00; --err: #a3271f;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+         font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  header { display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
+           padding: 14px 24px; background: var(--panel); border-bottom: 1px solid var(--line);
+           position: sticky; top: 0; z-index: 5; }
+  h1 { font-size: 17px; margin: 0; font-weight: 650; }
+  .badge { font-size: 12px; color: var(--accent); background: var(--accent-soft);
+           padding: 3px 9px; border-radius: 999px; white-space: nowrap; }
+  .spacer { flex: 1; }
+  button { font: inherit; padding: 8px 14px; border-radius: 7px; border: 1px solid var(--line);
+           background: var(--panel); color: var(--ink); cursor: pointer; }
+  button:hover { border-color: var(--accent); }
+  button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+  button:disabled { opacity: .5; cursor: default; }
+  main { max-width: 1400px; margin: 0 auto; padding: 24px; }
+  .hidden { display: none !important; }
+
+  #drop { border: 2px dashed var(--line); border-radius: 14px; background: var(--panel);
+          padding: 64px 24px; text-align: center; cursor: pointer; transition: border-color .15s, background .15s; }
+  #drop.over, #drop:hover { border-color: var(--accent); background: var(--accent-soft); }
+  #drop strong { display: block; font-size: 19px; margin-bottom: 6px; }
+  #drop span { color: var(--muted); }
+  .opts { margin-top: 14px; color: var(--muted); font-size: 13px; text-align: center; }
+
+  #progress { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 32px; }
+  #progress h2 { margin: 0 0 4px; font-size: 17px; }
+  .bar { height: 10px; background: var(--line); border-radius: 999px; overflow: hidden; margin: 18px 0 10px; }
+  .bar > div { height: 100%; width: 0; background: var(--accent); transition: width .4s; }
+  .bar.indet > div { width: 30%; animation: slide 1.4s infinite ease-in-out; }
+  @keyframes slide { 0% { margin-left: -30%; } 100% { margin-left: 100%; } }
+  .muted { color: var(--muted); font-size: 13px; }
+  .error { color: var(--err); white-space: pre-wrap; }
+
+  #summary { display: flex; gap: 18px; flex-wrap: wrap; align-items: baseline; margin-bottom: 14px; }
+  #summary b { font-size: 16px; }
+  details { background: var(--warn-bg); border: 1px solid var(--warn-line); color: var(--warn-ink);
+            border-radius: 9px; padding: 10px 14px; margin-bottom: 16px; }
+  details summary { cursor: pointer; font-weight: 600; }
+  details ul { margin: 8px 0 0; padding-left: 20px; }
+
+  .grid { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+  .row { display: grid; grid-template-columns: 76px 1fr 1fr; border-top: 1px solid var(--line); }
+  .row:first-child { border-top: 0; }
+  .row > div { padding: 10px 14px; min-width: 0; overflow-wrap: anywhere; }
+  .row > div + div { border-left: 1px solid var(--line); }
+  .row.head { background: var(--bg); font-weight: 600; font-size: 12px; letter-spacing: .04em;
+              text-transform: uppercase; color: var(--muted); }
+  .row.section { grid-template-columns: 1fr; background: var(--accent-soft); color: var(--accent);
+                 font-weight: 650; }
+  .num { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
+  .row.heading .en, .row.heading .de, .row.title .en, .row.title .de { font-weight: 650; }
+  .de[contenteditable]:focus { outline: 2px solid var(--accent); outline-offset: -2px; background: #fbfdfc; }
+  .de.edited { box-shadow: inset 3px 0 0 var(--accent); }
+  .row.warn .de { background: var(--warn-bg); }
+  .de.pending { color: var(--muted); font-style: italic; }
+  .row.active .de.pending::after { content: " translating…"; }
+  .row.active { box-shadow: inset 3px 0 0 var(--accent); }
+  #live { background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+          padding: 12px 16px; margin-bottom: 14px; position: sticky; top: calc(var(--hh, 60px) + 8px); z-index: 3; }
+  #live .bar { margin: 8px 0 6px; }
+  .flag { display: block; margin-top: 6px; font-size: 12px; color: var(--warn-ink); user-select: none; }
+  @media (max-width: 760px) {
+    .row { grid-template-columns: 1fr; } .row > div + div { border-left: 0; border-top: 1px dashed var(--line); }
+    .row.head { display: none; } .num { text-align: left; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>Patent Translator · English → German</h1>
+  <span class="badge">Runs on this computer — files are not sent anywhere</span>
+  <span class="spacer"></span>
+  <span id="actions" class="hidden">
+    <button id="dl-pdf" class="primary">Download PDF</button>
+    <button id="dl-docx" class="primary">Download Word</button>
+    <button id="new">New document</button>
+  </span>
+</header>
+
+<main>
+  <section id="upload">
+    <div id="drop" tabindex="0" role="button" aria-label="Choose a PDF or Word file">
+      <strong>Drop a patent here, or click to choose</strong>
+      <span>PDF or Word (.docx), in English</span>
+    </div>
+    <input id="file" type="file" accept=".pdf,.docx,application/pdf" class="hidden">
+    <div class="opts">
+      <label><input id="ocr" type="checkbox"> Scanned PDF (use OCR)</label>
+    </div>
+    <p id="upload-error" class="error"></p>
+  </section>
+
+  <section id="progress" class="hidden">
+    <h2 id="p-title">Translating…</h2>
+    <div class="muted" id="p-file"></div>
+    <div class="bar indet" id="p-bar"><div></div></div>
+    <div class="muted" id="p-detail">Starting…</div>
+    <p id="p-error" class="error"></p>
+    <button id="p-back" class="hidden">Back</button>
+  </section>
+
+  <section id="result" class="hidden">
+    <div id="summary"></div>
+    <div id="live" class="hidden">
+      <b>Translating — the page fills in as each passage is finished</b>
+      <div class="bar" id="l-bar"><div></div></div>
+      <div class="muted" id="l-detail"></div>
+    </div>
+    <details id="warnings" class="hidden"><summary></summary><ul></ul></details>
+    <p class="muted">Click any finished German text to correct it. Downloads include your corrections.</p>
+    <div class="grid" id="grid"></div>
+  </section>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const show = (id) => ["upload", "progress", "result"].forEach(s => $(s).classList.toggle("hidden", s !== id));
+let job = null, timer = null;
+const SECTION = { title: "Bezeichnung · Title", description: "Beschreibung · Description",
+                  claims: "Patentansprüche · Claims", abstract: "Zusammenfassung · Abstract" };
+
+function fmtTime(s) { s = Math.round(s); return s < 60 ? s + " s" : Math.floor(s / 60) + " min " + (s % 60) + " s"; }
+
+async function start(file) {
+  $("upload-error").textContent = "";
+  if (!/\.(pdf|docx)$/i.test(file.name)) { $("upload-error").textContent = "Please choose a PDF or .docx file."; return; }
+  const fd = new FormData(); fd.append("file", file);
+  show("progress");
+  $("p-title").textContent = "Translating…"; $("p-file").textContent = file.name;
+  $("p-error").textContent = ""; $("p-back").classList.add("hidden");
+  $("p-bar").classList.add("indet"); $("p-detail").textContent = "Uploading…";
+  try {
+    const r = await fetch("/api/jobs?ocr=" + ($("ocr").checked ? "true" : "false"), { method: "POST", body: fd });
+    if (!r.ok) throw new Error((await r.json()).detail || r.statusText);
+    job = (await r.json()).id;
+    poll();
+  } catch (e) { fail(e.message); }
+}
+
+function fail(msg) {
+  clearTimeout(timer);
+  $("p-title").textContent = "Something went wrong";
+  $("p-bar").classList.remove("indet"); $("p-bar").firstElementChild.style.width = "0";
+  $("p-detail").textContent = ""; $("p-error").textContent = msg; $("p-back").classList.remove("hidden");
+}
+
+function progressText(j) {
+  let eta = "";
+  if (j.done > 0 && j.done < j.total) eta = " · about " + fmtTime(j.elapsed * (j.total - j.done) / j.done) + " left";
+  return j.done + " of " + j.total + " passages · " + fmtTime(j.elapsed) + " elapsed" + eta;
+}
+
+async function poll() {
+  try {
+    const r = await fetch("/api/jobs/" + job);
+    if (!r.ok) throw new Error((await r.json()).detail || r.statusText);
+    const j = await r.json();
+    if (j.status === "error") return fail(j.error);
+    if (j.segments) {            // partial or final results: show them
+      update(j);
+      if (j.status === "done") return;
+    } else {
+      $("p-bar").classList.add("indet");
+      $("p-detail").textContent = (j.status === "queued" ? "Waiting for another translation to finish…"
+        : j.status === "loading" ? "Loading the translation model (first time takes longer)…"
+        : "Reading the document…") + " " + fmtTime(j.elapsed);
+    }
+    timer = setTimeout(poll, 1000);
+  } catch (e) { fail(e.message); }
+}
+
+function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+
+let built = false;
+function build(j) {
+  built = true;
+  show("result"); $("actions").classList.remove("hidden");
+  const grid = $("grid"); grid.replaceChildren();
+  const head = el("div", "row head"); head.append(el("div", "", "#"), el("div", "", "English (source)"), el("div", "", "German (editable)"));
+  grid.append(head);
+  let section = null; const n = {};
+  for (const seg of j.segments) {
+    if (seg.section !== section) { section = seg.section; const sr = el("div", "row section"); sr.append(el("div", "", SECTION[section])); grid.append(sr); }
+    const row = el("div", "row " + seg.kind); row.id = "row-" + seg.id;
+    let label = "";
+    if (seg.kind === "para") label = "[" + String(n.para = (n.para || 0) + 1).padStart(4, "0") + "]";
+    if (seg.kind === "claim") label = (n.claim = (n.claim || 0) + 1) + ".";
+    const de = el("div", "de pending", "…");
+    de.spellcheck = false; de.lang = "de"; de.dataset.id = seg.id; de.style.padding = "10px 14px";
+    de.addEventListener("input", () => de.classList.toggle("edited", de.textContent.trim() !== de.dataset.orig));
+    de.addEventListener("paste", (e) => { e.preventDefault(); document.execCommand("insertText", false, e.clipboardData.getData("text/plain")); });
+    const deCell = el("div"); deCell.style.padding = "0"; deCell.append(de);
+    row.append(el("div", "num", label), el("div", "en", seg.en), deCell);
+    grid.append(row);
+  }
+  window.scrollTo(0, 0);
+}
+
+function fill(seg) {
+  const row = $("row-" + seg.id), de = row.querySelector(".de");
+  if (!de.classList.contains("pending") || !seg.de) return false;
+  de.classList.remove("pending"); de.textContent = seg.de; de.dataset.orig = seg.de;
+  de.contentEditable = "plaintext-only"; if (de.contentEditable !== "plaintext-only") de.contentEditable = "true";
+  if (seg.warn) {
+    row.classList.add("warn");
+    const f = el("span", "flag", "⚠ Check: " + seg.warn); f.style.padding = "0 14px 10px"; de.parentNode.append(f);
+  }
+  return true;
+}
+
+function update(j) {
+  if (!built) build(j);
+  j.segments.forEach(fill);
+  document.querySelectorAll(".row.active").forEach(r => r.classList.remove("active"));
+  const done = j.status === "done";
+  $("live").classList.toggle("hidden", done);
+  $("dl-pdf").disabled = $("dl-docx").disabled = !done;
+  const sum = $("summary");
+  if (!done) {
+    // mark the passages currently being worked on
+    j.segments.filter(s => !s.de).slice(0, 4).forEach(s => $("row-" + s.id).classList.add("active"));
+    $("l-bar").firstElementChild.style.width = (j.total ? Math.max(2, 100 * j.done / j.total) : 2) + "%";
+    $("l-detail").textContent = progressText(j);
+    sum.replaceChildren(el("b", "", j.filename));
+    return;
+  }
+  const s = j.stats;
+  sum.replaceChildren(
+    el("b", "", j.filename),
+    el("span", "muted", s.paragraphs + " paragraphs · " + s.claims + " claims · translated in " + fmtTime(s.seconds)
+      + (s.drawing_pages ? " · " + s.drawing_pages + " drawing page(s) kept in the PDF" : ""))
+  );
+  const w = $("warnings");
+  w.classList.toggle("hidden", !j.warnings.length);
+  w.querySelector("summary").textContent = j.warnings.length + " thing(s) to check";
+  w.querySelector("ul").replaceChildren(...j.warnings.map(t => el("li", "", t)));
+}
+
+function edits() {
+  const out = {};
+  document.querySelectorAll(".de.edited").forEach(d => out[d.dataset.id] = d.textContent.trim());
+  return out;
+}
+
+async function download(fmt, btn) {
+  const label = btn.textContent; btn.disabled = true; btn.textContent = "Preparing…";
+  try {
+    const r = await fetch("/api/jobs/" + job + "/download/" + fmt, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ edits: edits() }) });
+    if (!r.ok) throw new Error((await r.json()).detail || r.statusText);
+    const name = (r.headers.get("Content-Disposition") || "").match(/filename="([^"]+)"/);
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(await r.blob()); a.download = name ? name[1] : "translation.de." + fmt;
+    document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  } catch (e) { alert("Download failed: " + e.message); }
+  btn.disabled = false; btn.textContent = label;
+}
+
+function reset() {
+  if ($("result").classList.contains("hidden") === false && document.querySelector(".de.edited")
+      && !confirm("Start a new document? Your corrections on this one will be lost.")) return;
+  clearTimeout(timer); job = null; built = false; $("warnings").classList.add("hidden"); $("file").value = ""; $("actions").classList.add("hidden"); show("upload");
+}
+
+const hdr = document.querySelector("header");
+new ResizeObserver(() => document.documentElement.style.setProperty("--hh", hdr.offsetHeight + "px")).observe(hdr);
+
+const drop = $("drop");
+drop.addEventListener("click", () => $("file").click());
+drop.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); $("file").click(); } });
+$("file").addEventListener("change", (e) => e.target.files[0] && start(e.target.files[0]));
+["dragenter", "dragover"].forEach(t => drop.addEventListener(t, (e) => { e.preventDefault(); drop.classList.add("over"); }));
+["dragleave", "drop"].forEach(t => drop.addEventListener(t, (e) => { e.preventDefault(); drop.classList.remove("over"); }));
+drop.addEventListener("drop", (e) => e.dataTransfer.files[0] && start(e.dataTransfer.files[0]));
+window.addEventListener("dragover", (e) => e.preventDefault());
+window.addEventListener("drop", (e) => e.preventDefault());
+$("dl-pdf").addEventListener("click", (e) => download("pdf", e.target));
+$("dl-docx").addEventListener("click", (e) => download("docx", e.target));
+$("new").addEventListener("click", reset);
+$("p-back").addEventListener("click", reset);
+</script>
+</body>
+</html>

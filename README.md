@@ -1,12 +1,28 @@
 # patent-translator-de
 
-English patent PDF in → German patent PDF out. Runs entirely on your own hardware
+English patent (PDF or Word) in → German patent (PDF or Word) out, with a local web UI
+for side-by-side review. Runs entirely on your own hardware
 with open-source models. No document text is sent to any third-party API.
 
 **Status: working prototype.** The pipeline runs end to end. Translation quality with
 the default small model is a *baseline*, not filing-grade — see [Quality](#quality).
 
-## Quick start
+## Use the UI
+
+```bash
+uv sync
+uv run patent-de ui
+```
+
+This opens the translator in your browser (served from `127.0.0.1` only). Drop in a
+PDF or `.docx`; English and German appear side by side and the German fills in passage
+by passage as it is translated. Click any German text to correct it, then download the
+result as PDF or Word — downloads include your corrections. Stop it with Ctrl+C.
+
+If the model is already downloaded, `ui` switches to offline mode automatically and
+makes no network calls.
+
+## Command line
 
 ```bash
 uv sync
@@ -17,7 +33,9 @@ uv run patent-de translate tests/fixtures/sample_en.pdf -o out/sample.de.pdf --r
 The first run downloads the model (~300 MB) from Hugging Face. After that, set
 `HF_HUB_OFFLINE=1` and the tool makes no network calls at all.
 
-As a service:
+Input may be `.pdf` or `.docx`; the output format follows the `-o` extension.
+
+As a service without opening a browser:
 
 ```bash
 uv run patent-de serve                       # http://127.0.0.1:8080
@@ -58,9 +76,11 @@ PDF ──extract──▶ text blocks ──parse──▶ title / description 
 | `src/patent_de/backends/marian.py` | Small NMT model, CPU |
 | `src/patent_de/backends/llm.py` | Any local OpenAI-compatible LLM server (Ollama, llama.cpp, vLLM) |
 | `src/patent_de/glossary.yaml` | Patent terminology injected into the LLM prompt |
-| `src/patent_de/pipeline.py` | Orchestration, post-edits, number/reference-sign check |
+| `src/patent_de/docx_io.py` | Word input and output |
+| `src/patent_de/pipeline.py` | Aligned EN/DE segments, post-edits, number/reference-sign check |
 | `src/patent_de/render.py` | German-layout A4 PDF |
-| `src/patent_de/server.py` | `POST /translate`, `GET /healthz` |
+| `src/patent_de/server.py` | UI at `/`, job API under `/api/jobs`, one-shot `POST /translate` |
+| `src/patent_de/ui.html` | The UI: one self-contained page, no CDN or external assets |
 
 ## Backends
 
@@ -99,8 +119,11 @@ Built-in safeguards:
 - Section headings use a fixed table, never the model.
 - Every segment is checked: all numbers (reference signs, claim back-references,
   values) in the English must appear in the German. Mismatches are printed as warnings.
+- The UI highlights those segments and lets a reviewer correct the German before download.
 - `--review out.json` writes EN/DE segment pairs for proofreading.
-- Every page footer says "Maschinelle Übersetzung – nicht geprüft".
+
+The output carries no "machine translation" marking, so nothing in the file itself
+tells a reader it has not been reviewed.
 
 Next steps, in order of expected payoff:
 
@@ -114,7 +137,9 @@ Next steps, in order of expected payoff:
 
 - Tested on a clean single-column PDF. Real US two-column grants with a
   bibliographic front page and line numbers will need extraction work.
-- Text inside drawings is not translated; drawing sheets are copied as-is.
+- Text inside drawings is not translated; drawing sheets are copied as-is into PDF
+  output only (Word output has no drawings).
+- Word input: tables, images and text boxes are skipped (a warning says how many tables).
 - Formulae, tables and chemical structures are treated as plain text.
 - OCR path (`--ocr`) is implemented but not yet tested on a real scan.
 - Output is a clean German-layout document, not a layout-preserving copy of the input.
@@ -148,7 +173,8 @@ confirm that is acceptable to whoever owns the confidentiality obligation.
 ## Privacy properties
 
 - No telemetry, no external API calls at inference time.
-- The server keeps uploads in a temp directory deleted after each request and logs no content.
+- The server keeps uploads in a temp directory, deleted when the job is evicted (it keeps
+  the last 5) or the server stops, and logs no content.
 - `.gitignore` excludes all PDFs except test fixtures, so real patents are not committed.
 
 ## Licences
